@@ -1,13 +1,11 @@
-# Trial Minimisation in EEG: Cross-Paradigm Learning Curves and Neural Classification
+# Trial Minimisation in EEG: Subject Independent Learning Curves for Six ERP Components under a Matched Protocol
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
 [![MNE-Python](https://img.shields.io/badge/MNE--Python-1.6+-00a087.svg)](https://mne.tools/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg)](https://fastapi.tiangolo.com/)
-[![React 18](https://img.shields.io/badge/React-18.2+-61dafb.svg)](https://react.dev/)
-[![Paper Status](https://img.shields.io/badge/Paper-Submitted%20to%20Brain%20Informatics-success.svg)]()
+[![Manuscript](https://img.shields.io/badge/Manuscript-in%20preparation-lightgrey.svg)]()
 
-> Official repository for the paper:  
+> Code and results for the manuscript:  
 > **"Trial Minimisation in EEG: Subject Independent Learning Curves for Six ERP Components under a Matched Protocol"**  
 > *Saurabh Kumar Verma, Aditi Vinodkumar Nair, Chirag Srivastava, Shridevi S (corresponding author), and Harish Gunasekaran.*  
 > Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India.  
@@ -15,95 +13,128 @@
 
 ---
 
-## 📌 Executive Summary & Research Question
+## Scope of the study
 
-Event-Related Potential (ERP) paradigms in cognitive neuroscience and brain-computer interfaces (BCIs) traditionally aggregate tens to hundreds of trials per subject to overcome low signal-to-noise ratios (SNR). However, lengthy recording sessions induce mental fatigue and limit clinical or real-world applicability.
+**One sentence:** we measure how many training trials, pooled from other subjects, five models need before they classify single trials from a new subject above chance, on six ERP CORE components (N400, ERN, N170, P3, N2pc, MMN) under one leave-one-subject-out (LOSO) protocol.
 
-This project addresses the central question:
-> **As a classifier is given progressively fewer EEG trials from other subjects, at what point does it decode cognitive states above chance, and at what point does its learned feature representation stop resembling a validated reference scalp topography?**
+| Item | What the manuscript reports |
+|:---|:---|
+| Dataset | ERP CORE only (Kappenman et al., 2021): 40 participants, 35 to 40 usable per component |
+| Components analysed | N400, ERN, N170, P3, N2pc, MMN (LRP is excluded) |
+| Task | Binary classification per component; chance balanced accuracy (BA) is 0.5 |
+| Models | Random forest, XGBoost, graph attention network (GAT), 1D CNN, EEGNet |
+| Trial counts N (pooled training trials) | RF, XGBoost, GAT: 5, 10, 20, 30, 50, 75, 100, 150, 200. 1D CNN, EEGNet: 20, 50, 100, 200 |
+| Validation | LOSO; validation split by subject; normalisation fitted on training data only |
+| Statistics | Subject bootstrap intervals, first N above chance, slopes per ln N, paired Wilcoxon tests with Holm correction, fold ledger |
+| Exploratory | Neuro Fidelity Score (NFS) with a cross component null test. It failed the null, so it is reported as a negative result |
 
-We evaluate this systematically using a rigorous **Leave-One-Subject-Out (LOSO)** cross-validation protocol across **3 public datasets**, **22 paradigms**, **181 unique subjects**, and **6 model architectures**, spanning over **1,160 model/step training combinations**.
+`ERN` here is a **stimulus locked** contrast between correct and error trials, not the response locked ERN of ERP CORE. ERN is therefore excluded from every NFS statement.
 
-```
-Raw EEG Multi-Channel Recordings (181 Subjects, 22 Paradigms)
-   │
-   ├── [Phase 2 Preprocessing] 0.1-40 Hz Bandpass, ICA Artifact Rejection, Avg Re-ref, Baseline (-200..0 ms)
-   │
-   ├── [Phase 3 Feature Extraction] 1,920-dim Vector: Band Power + PLV + wPLI + Spectral Entropy
-   │      │
-   │      └── Trial-Count Grid: S ∈ {5, 10, 20, 30, 50, 75, 100, 150, 200, Full}
-   │
-   ├── [Classical ML Track] Random Forest, XGBoost (GPU A100), SVM (RBF + Inner CV)
-   │
-   ├── [Deep Learning Track] Raw Single-Trial Epochs → CNN-1D, EEGNet (Lawhern et al., 2018)
-   │
-   ├── [Graph Neural Net Track] Electrode Graphs + Dynamic Attention → GAT (WBS Spec)
-   │
-   ├── [Spatial Fidelity Audit] Neuro-Fidelity Score (NFS) vs. Canonical Reference Topographies
-   │
-   └── [Full-Stack Platform] EEG Trial-Minimisation & Hardware BCI Web Suite (FastAPI + React 18)
-```
+**Not part of the manuscript:** the OpenNeuro ds006018 and ds002680 pipelines, the SVM runs, full-trial deep-learning runs, the notebooks and the web platform. They were developed alongside this study, were not run under the matched protocol above, and their numbers must not be compared with the manuscript's results.
 
 ---
 
-## 🔬 Datasets & Montages
+## Pipeline
 
-| Dataset | Subjects | Paradigms / Tasks | Montage | Role |
-|:---|:---:|:---|:---:|:---|
-| **ERP CORE** (Kappenman et al., 2021) | 40 | 7 (P3, MMN, N2pc, N400, N170, LRP, ERN) | 30 channels | Primary benchmark with published reference topographies |
-| **OpenNeuro ds006018** | 127 | 2 used (auditoryoddball, visualoddball) | 26 channels | Cross-dataset generalisation (severe class imbalance study) |
-| **OpenNeuro ds002680** | 14 | 13 Go/No-Go variants (`gonogo_1` to `13`) | 31 channels | Cross-dataset generalisation with derived reference topography |
-| **Total Scope** | **181** | **22 Paradigms** | **26–31 ch** | **1,160+ total model-paradigm-step combinations** |
+```
+ERP CORE raw EEG (40 participants, six components)
+   |
+   +-- Preprocessing: 0.1-40 Hz band pass, ICA fitted per recording, average reference,
+   |                  epochs -200..800 ms, baseline -200..0 ms, reject > 100 uV
+   |
+   +-- Features (RF, XGBoost, GAT): 1,920 values = band power + PLV + wPLI + spectral entropy
+   |
+   +-- LOSO fold: one subject held out; N training trials pooled across the other subjects,
+   |              drawn without replacement and stratified by class; seed fixed by fold and N
+   |
+   +-- Models: Random forest | XGBoost | GAT | 1D CNN | EEGNet
+   |
+   +-- Scoring: balanced accuracy on all trials of the held out subject
+   |
+   +-- Statistics and exploratory NFS
+```
 
-*Note on Data Availability:* Raw EEG data files are hosted openly by their respective repositories (OSF for ERP CORE, OpenNeuro for ds006018 and ds002680). Processed epoch files and feature matrices can be reproduced using the scripts in `code/`.
+**Preprocessing and the held out subject.** ICA is fitted separately to every complete continuous recording, and this includes the held out subject's own recording. Labels are never used, and no unmixing parameters pass between subjects, but the method still needs a full recording of the new subject before classification. It is therefore **not** calibration free in the strict sense, and the N results describe how many *pooled labelled trials from other subjects* are needed.
+
+**Labelled-data budget.** The GAT, 1D CNN and EEGNet also use up to 200 validation trials per fold for early stopping (these do not count towards N); random forest and XGBoost use none. The first N values for the three networks therefore look optimistic next to the tree models at small N.
 
 ---
 
-## 🏆 Key Experimental Findings
+## Data
 
-### 1. Deep Learning Outperforms Hand-Crafted Features (+41% Relative Gain)
-When evaluated under identical, deterministic Leave-One-Subject-Out (LOSO) cross-validation at full trial counts:
+ERP CORE (Kappenman et al., 2021) is public on the Open Science Framework. Raw files are not stored in this repository. Processed epochs and features can be rebuilt with the scripts in `code/`.
 
-| Model Architecture | Input Representation | Balanced Accuracy (Full Trials) | Scope |
-|:---|:---|:---:|:---:|
-| **EEGNet** (Lawhern et al., 2018) | Raw single-trial epochs (Z-scored) | **0.7395** | 22 paradigms |
-| **CNN-1D** (GroupNorm + Temporal Pool) | Raw single-trial epochs (Z-scored) | **0.7392** | 22 paradigms |
-| **Random Forest** (200 trees, max depth 10) | 1,920-dim feature vector | 0.5294 | 22 paradigms |
-| **XGBoost** (GPU A100, lr 0.1, depth 6) | 1,920-dim feature vector | 0.5212 | 22 paradigms |
-| **SVM** (RBF kernel, 3×2 inner CV) | 1,920-dim feature vector | 0.5185 | 20 paradigms |
-| **GAT** (Graph Attention Network) | 5-dim bandpower + 4-dim PLV/wPLI edges | 0.5162 | 6 core paradigms |
+| Component | Subjects | Epochs (smaller / larger class) | Majority share | Held out subjects with one class |
+|:---|:---:|:---:|:---:|:---:|
+| N400 | 35 | 2,717 / 2,981 | 52% | 0 |
+| ERN | 37 | 3,631 / 3,895 | 52% | 0 |
+| N170 | 37 | 1,658 / 1,722 | 51% | 1 |
+| P3 | 36 | 370 / 1,458 | 80% | 1 |
+| N2pc | 36 | 4,624 / 4,654 | 50% | 0 |
+| MMN | 40 | 5,316 / 20,933 | 80% | 0 |
 
-### 2. Best Single-Paradigm Decoding
-- **Lateralized Readiness Potential (LRP)**: SVM achieved 0.668, while **CNN-1D reached 0.956** and **EEGNet reached 0.971** balanced accuracy.
-- **Error-Related Negativity (ERN)**: Classical ML plateaued at 0.525, while **CNN-1D achieved 0.766** and **EEGNet achieved 0.795**.
-- **N400 (Semantic Processing)**: Classical ML reached 0.586, GAT reached 0.589, CNN-1D achieved 0.667, and **EEGNet achieved 0.692**.
-
-### 3. Neuro-Fidelity Score (NFS) & Spatial Fidelity
-NFS computes the correlation between model-derived importance maps and canonical scalp topographies:
-- **Classical ML NFS**: RF ranges from -0.34 to +0.53; XGBoost ranges from -0.25 to +0.45 (verified across two independent pipelines).
-- **GAT NFS**: Ranged from -0.31 to +0.14 across 60 combinations. Formal Wilcoxon signed-rank testing with Bonferroni correction showed that classical ML demonstrated statistically higher spatial fidelity on ERN ($p = 0.010$), with no significant difference on other components.
-- **ds002680 Derived Reference Replication**: Classical ML again surpassed GAT on average NFS (RF: +0.106, XGB: +0.091 vs. GAT: -0.018).
-
-### 4. Minimum Trial Convergence
-- **Classical ML**: Converged reliably in 9 of 10 applicable cases with as few as **5 to 75 trials** (e.g., XGBoost converged at 5 trials for P3, MMN, and ERN; RF at 10 trials for N400 and 30 for P3).
-- **GAT**: Flattened earlier and only converged in 1 of 6 paradigms (N2pc at step 20).
+Across the six components there are 221 subject and component sets, and each is one LOSO fold per N.
 
 ---
 
-## 🛠️ Engineering Integrity: 16 Confirmed Bugs Found & Resolved
+## Key results (all numbers are in `results/`)
 
-A central principle of this project was **verifying fixes against regenerated raw output data**, rather than relying on absence of errors or completion markers.
+Mean balanced accuracy at N = 200 / N = 20:
 
-```
-Preprocessing (Bugs 1-5)  ───► Classical ML (Bug 6)  ───► Deep Learning (Bugs 7-10) ───► GAT & Stats (Bugs 11-16)
-• Event trigger code mismatch  • NFS reference 33 vs 30 ch • BFloat16/Numpy type cast  • Edge attribute wiring
-• Metadata index corruption    • Two-pipeline stale cache  • BatchNorm LOSO collapse   • GlobalMeanPool spatial loss
-• Orphaned stale files (1261)  • Inner CV grid explosion   • Raw µV amplitude scaling  • Unseeded RNG restarts
-• Token substring collisions   • cuML Python 3.13 incompat • Dataset name prefix split • Pseudo-replication pooling
-```
+| Component | CNN 1D | EEGNet | GAT | RF | XGB |
+|:---|:---:|:---:|:---:|:---:|:---:|
+| N400 | 0.615 / 0.522 | 0.567 / 0.524 | 0.576 / 0.528 | 0.556 / 0.535 | 0.561 / 0.523 |
+| ERN | 0.564 / 0.524 | 0.581 / 0.486 | 0.501 / 0.505 | 0.511 / 0.504 | 0.517 / 0.505 |
+| N170 | 0.534 / 0.515 | 0.553 / 0.484 | 0.502 / 0.514 | 0.508 / 0.495 | 0.498 / 0.505 |
+| P3 | 0.500 / 0.501 | 0.500 / 0.535 | 0.488 / 0.512 | 0.499 / 0.500 | 0.501 / 0.513 |
+| N2pc | 0.498 / 0.495 | 0.494 / 0.507 | 0.499 / 0.488 | 0.498 / 0.504 | 0.496 / 0.503 |
+| MMN | 0.500 / 0.500 | 0.502 / 0.503 | 0.498 / 0.502 | 0.500 / 0.500 | 0.502 / 0.499 |
+
+- **No single minimum exists.** All five models decode the N400 above chance from 5 to 20 trials, but BA at N = 20 is only 0.52 to 0.535.
+- The two deep networks separate correct from error trials (ERN contrast) from 20 to 50 trials and decode the N170 at N = 200.
+- P3, N2pc and MMN stay at chance for every model, apart from a practically useless EEGNet result on MMN (BA 0.5025). There is **no positive control**, so these null results say more about the models and features than about the components.
+- Slopes per ln N: 0.030 (CNN) and 0.017 (EEGNet) against 0.005 to 0.008 for the tree models. On P3 and MMN the deep networks predict the majority class because no class weights were used.
+- Six of 30 paired N = 200 versus N = 20 tests survive Holm correction. Five of 60 model-pair tests survive, all on ERN.
+- NFS failed the cross component null (own reference ranked first for 3 of 45 RF maps, 8 of 45 GAT maps and 9 of 40 XGBoost maps; 9, 9 and 8 are expected by chance). It does not measure fidelity to a component.
+
+---
+
+## Which file produces which table and figure
+
+| Manuscript item | File in `results/` | Produced by |
+|:---|:---|:---|
+| Table 2 (fold accounting) | `fold_accounting.csv` | `code/analysis_v3.py` |
+| Table 3, Fig. 4 (learning curves) | `learning_curves.csv` | `code/analysis_v3.py` |
+| Table 4, Fig. 5 (first N above chance) | `first_N_above_chance.csv` | `code/analysis_v3.py` |
+| Table 5, Fig. 6a (slopes) | `slope_ci.csv` | `code/analysis_v3.py` |
+| Table 6, Fig. 6b (N = 200 versus N = 20) | `tests_N200_vs_N20.csv` | `code/analysis_v3.py` |
+| Subjects per component (Section 2.1) | `subjects_per_component.csv` | counted from `per_fold/` |
+| Model-pair tests (Section 3.3) | `tests_model_pairs.csv` | `code/analysis_v3.py` |
+| Section 3.3, slopes over all six components | `per_fold/` | `code/sensitivity_slopes_all6.py` |
+| Section 3.4 (raw accuracy, AUC) | `eeg_dl_v3.csv`, `eeg_mmn_dl_v3.csv`, `cnn_dl_v3.csv` | `code/run_dl_v3.py`, `code/run_dl_v4.py` (these write `dl_v3.csv`, copied into `results/` under the names shown) |
+| Table 7 (NFS values) | `classical_v2.csv`, `gat_nfs_v2.csv` | `code/run_classical_nfs.py`, `code/run_gat_nfs.py` |
+| Table 7, Fig. 7 (cross component null) | `nfs_null_v2.csv` | `code/cross_paradigm_null.py` |
+| Per subject, per step accuracy | `per_fold/` | the training scripts above |
+| NFS maps | `nfs_maps_classical/`, `nfs_maps_gat/` | the NFS scripts above |
+
+Table 1 (subjects and epochs per component) is computed from the processed epoch files. `subjects_per_component.csv` lists which of sub-001 to sub-040 are absent from each component.
+
+**Note on rerunning.** The training scripts write to their own output folders (`results_cls_v2/`, `results_gat_v3/`, `results_dl_v3*/`), and `code/analysis_v3.py` reads fold files from those folders. The CSVs in `results/` are the copies the manuscript was built from.
+
+---
+
+## Compute
+
+The main experiments ran on an NVIDIA A100 GPU. The NFS reruns and later analyses ran on a CPU with seven threads.
+
+---
+
+## Pipeline faults found and fixed
+
+Several faults raised no error and produced results that looked good, so every number was checked against the raw data before it was accepted. The faults that touch the reported results are described in Section 2.3 of the manuscript. The full development log is below.
 
 <details>
-<summary><b>Click to expand the full 16-Bug Technical Audit Log</b></summary>
+<summary><b>Click to expand the development audit log (16 faults)</b></summary>
 
 1. **Event-Code Identifier Mismatch (Preprocessing):** Trigger parser defaulted to sequential IDs, mislabeling 18/20 sampled trials in one paradigm. Resolved via explicit event dictionaries.
 2. **Epoch-Concatenation Metadata Corruption (Preprocessing):** Sample-index metadata corrupted during sub-group merges. Fixed by explicitly re-indexing.
@@ -127,7 +158,7 @@ Preprocessing (Bugs 1-5)  ───► Classical ML (Bug 6)  ───► Deep L
 
 ## 🌐 Scientific Web Platform (`eeg_trial_minimization_web`)
 
-The project includes a complete, production-ready research and BCI platform built to visualize trial-minimisation findings, run real-time inference, and stream live EEG.
+The repository also contains a separate software platform for visualising trial-minimisation results, running inference and streaming EEG. It is **not part of the manuscript's experiments**, and its pages were built during development; the manuscript's results are those in `results/` (see above).
 
 ```
 eeg_trial_minimization_web/
@@ -177,99 +208,59 @@ Open **`http://localhost:5173`** in your browser. The backend API documentation 
 
 ---
 
-## 📁 Repository Layout
+## Repository Layout
 
 ```
 .
-├── code/                               Core scientific pipeline scripts
-│   ├── preprocessing_batch/            Filtering, ICA, channel montage, epoch extraction
-│   ├── stage3_feature_extraction/      Band power, PLV, wPLI, entropy, trial subsampling
-│   ├── stage4_classical_ml/            Random Forest, XGBoost, SVM drivers and nfs_fixed.py
-│   ├── dl_models/                      CNN-1D, EEGNet, GAT, graph caches, LOSO trainers
-│   ├── dl_prep/                        Subsampling, scaling, and explicit epoch loaders
-│   ├── configs/                        Model & training hyperparameters
-│   ├── run_classical_nfs.py            Classical ML execution driver with NFS map generation
-│   ├── run_dl_v3.py, run_dl_v4.py      CNN-1D and EEGNet LOSO evaluation runs
-│   ├── run_gat_v3.py, run_gat_v4.py    Graph Attention Network runs and attention maps
-│   ├── analysis_v3.py                  Bootstrap CIs, slope regressions, paired t/Wilcoxon tests
-│   └── cross_paradigm_null.py          Cross-component permutation null generator
-├── results/                            Paper-ready CSV summaries and fold accounting
-│   ├── learning_curves.csv             Mean balanced accuracy with 95% bootstrap intervals
-│   ├── first_N_above_chance.csv        Empirical trial count threshold above chance (0.50)
-│   ├── slope_ci.csv                    Learning slopes per ln(N) with cluster bootstrap
-│   ├── tests_N200_vs_N20.csv           Paired trial-gain tests (N=20 vs N=200) with Holm p
-│   ├── tests_model_pairs.csv           Cross-architecture paired tests at N=200
-│   ├── classical_v2.csv, gat_nfs_v2.csv NFS values and statistical cross-component tests
-│   ├── per_fold/                       Per-subject, per-step fold accuracy records
-│   └── nfs_maps_*/                     Fold-level spatial activation & attention topographies
-├── results_stage4_classical_ml/        Stage 4 execution artifacts & diagnostic logs
-│   ├── convergence_plots/              66 detailed convergence curve PNGs
-│   ├── Stage4_Final_Report.txt         Comprehensive Stage 4 execution audit
-│   └── Stage4_GPU_vs_WBS_Verdict.txt   A100 GPU vs. CPU execution validation
-├── results_gat/                        Stage 2 GAT artifacts, curves & comparison tables
-├── notebooks/                          Iterative exploratory & accuracy improvement notebooks
-├── preprocessing/                      Batch preprocessing scan and evoked scripts
-├── eeg_trial_minimization_web/         Interactive full-stack web application & BCI platform
-├── requirements.txt                    Root environment Python dependencies
-└── config.yaml                         Global project paths and configuration
++-- code/                      Pipeline scripts (preprocessing, features, models, analysis)
++-- results/                   CSV summaries, fold accounting, per fold records, NFS maps
++-- results_stage4_classical_ml/  Classical ML run artefacts and logs
++-- results_gat/               GAT run artefacts
++-- notebooks/                 Exploratory notebooks (not part of the manuscript)
++-- preprocessing/             Batch preprocessing scan and evoked scripts
++-- eeg_trial_minimization_web/  Separate web platform (not part of the manuscript)
++-- requirements.txt           Python dependencies
++-- config.yaml                Project paths and configuration
 ```
 
 ---
 
-## 🚀 Reproduction Quickstart
+## Reproduction
 
-### 1. Environment Setup
 ```bash
 git clone https://github.com/saurabhkumarverma44/eeg-trial-minimization-ERP-CORE-OPENneuro-datasets-.git
 cd eeg-trial-minimization-ERP-CORE-OPENneuro-datasets-
 python -m venv .venv
-source .venv/bin/activate  # On Windows: .\.venv\Scripts\Activate.ps1
+source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+
+python code/preprocessing_batch/run_erpcore_all.py          # ERP CORE only
+python code/stage3_feature_extraction/run_stage3_all.py     # 1,920 features and trial subsampling
+python code/run_classical_nfs.py                            # RF, XGBoost, NFS maps
+python code/run_dl_v4.py                                    # 1D CNN, EEGNet
+python code/run_gat_nfs.py                                  # GAT
+python code/analysis_v3.py                                  # curves, first N, slopes, tests
+python code/cross_paradigm_null.py                          # cross component null
 ```
 
-### 2. Run Preprocessing & Feature Extraction
-```bash
-# Execute batch preprocessing across datasets
-python code/preprocessing_batch/run_all_datasets.py
-
-# Extract 1,920-dim feature blocks and trial subsampling grids
-python code/stage3_feature_extraction/run_stage3_all.py
-```
-
-### 3. Run Classical ML & Deep Learning LOSO Pipelines
-```bash
-# Classical ML with verified NFS maps
-python code/run_classical_nfs.py
-
-# Deep Learning (CNN-1D & EEGNet)
-python code/run_dl_v4.py
-
-# Graph Attention Network (GAT)
-python code/run_gat_nfs.py
-```
-
-### 4. Reproduce Statistical Analysis & Paper Figures
-```bash
-python code/analysis_v3.py
-python code/cross_paradigm_null.py
-```
+The summary CSVs in `results/` are the files the manuscript tables were built from, so the manuscript can be checked without rerunning anything. A full rerun needs the raw ERP CORE data and a GPU for the deep models.
 
 ---
 
-## 👥 Authors & Acknowledgments
+## Authors
 
-- **Saurabh Kumar Verma** — Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India (`saurabhsarthak5@gmail.com`)
-- **Aditi Vinodkumar Nair** — Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India
-- **Chirag Srivastava** — Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India
-- **Dr. Shridevi S** *(Corresponding Author)* — Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India (`shridevi.s@vit.ac.in`)
-- **Harish Gunasekaran** — Specs SAS (BCI), Snap Inc., Paris, France; Centre for Neuroinformatics, VIT, Chennai, India
+- **Saurabh Kumar Verma**, Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India
+- **Aditi Vinodkumar Nair**, Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India
+- **Chirag Srivastava**, Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India
+- **Shridevi S** *(corresponding author)*, Centre for Neuroinformatics, Vellore Institute of Technology, Chennai, India (`shridevi.s@vit.ac.in`)
+- **Harish Gunasekaran**, Specs SAS (BCI), Snap Inc., Paris, France; Centre for Neuroinformatics, VIT, Chennai, India
 
-*Citation:*
+*Citation (update the venue once the manuscript is accepted):*
 ```bibtex
-@article{verma2026trialminimisation,
+@unpublished{verma2026trialminimisation,
   title={Trial Minimisation in EEG: Subject Independent Learning Curves for Six ERP Components under a Matched Protocol},
   author={Verma, Saurabh Kumar and Nair, Aditi Vinodkumar and Srivastava, Chirag and Shridevi, S. and Gunasekaran, Harish},
-  journal={Submitted to Brain Informatics},
+  note={Manuscript in preparation},
   year={2026}
 }
 ```
